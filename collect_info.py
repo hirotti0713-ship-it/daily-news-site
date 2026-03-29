@@ -1,11 +1,10 @@
 #!/usr/bin/env python3.11
 """
-毎日の情報収集スクリプト
-- TWICE最新情報 (5件)
-- AI関連最新情報 (5件)
-- SNSトレンド (5件)
+毎日の情報収集スクリプト（リアルタイム検索対応版）
+- AI関連の最新情報 (5件)
+- SNSでかなり流行っているもの (5件)
 - 世界の大きなニュース (5件)
-- X/Threadsバズ投稿分析
+- X/Threadsバズ投稿分析（note副業向け）
 - YouTube更新情報 (3チャンネル)
 """
 
@@ -14,26 +13,319 @@ import json
 import time
 import datetime
 import subprocess
+import warnings
 import requests
 import feedparser
+
+warnings.filterwarnings('ignore')
+
+from duckduckgo_search import DDGS
 from openai import OpenAI
 
 # ===== 設定 =====
 YOUTUBE_CHANNELS = [
-    {"name": "にゃんたのAIチャンネル", "handle": "@aivtuber2866", "url": "https://www.youtube.com/@aivtuber2866/videos"},
-    {"name": "Shin Coding Tutorial", "handle": "@programming_tutorial_youtube", "url": "https://www.youtube.com/@programming_tutorial_youtube/videos"},
-    {"name": "#usutaku_channel", "handle": "@usutaku", "url": "https://www.youtube.com/@usutaku/videos"},
+    {"name": "にゃんたのAIチャンネル", "handle": "@aivtuber2866",
+     "url": "https://www.youtube.com/@aivtuber2866/videos"},
+    {"name": "Shin Coding Tutorial", "handle": "@programming_tutorial_youtube",
+     "url": "https://www.youtube.com/@programming_tutorial_youtube/videos"},
+    {"name": "#usutaku_channel", "handle": "@usutaku",
+     "url": "https://www.youtube.com/@usutaku/videos"},
 ]
 
-# OpenAI クライアント（検索・情報収集に使用）
 client = OpenAI()
 
 
-def get_youtube_latest_videos_ytdlp(channel_url: str, channel_name: str, max_results: int = 3) -> list:
+# ===== DuckDuckGo リアルタイム検索 =====
+
+def ddg_news_search(query: str, max_results: int = 8, region: str = 'jp-jp') -> list:
+    """DuckDuckGoでリアルタイムニュースを検索する"""
+    try:
+        with DDGS() as ddgs:
+            results = list(ddgs.news(query, max_results=max_results, region=region))
+        return results
+    except Exception as e:
+        print(f"DDG検索エラー ({query}): {e}")
+        return []
+
+
+def ddg_text_search(query: str, max_results: int = 5, region: str = 'jp-jp') -> list:
+    """DuckDuckGoでテキスト検索する"""
+    try:
+        with DDGS() as ddgs:
+            results = list(ddgs.text(query, max_results=max_results, region=region))
+        return results
+    except Exception as e:
+        print(f"DDGテキスト検索エラー ({query}): {e}")
+        return []
+
+
+def format_date(date_str: str) -> str:
+    """日付文字列を日本語形式に変換する"""
+    if not date_str:
+        return ''
+    try:
+        # ISO 8601形式
+        from dateutil import parser as dateparser
+        dt = dateparser.parse(date_str)
+        return dt.strftime('%Y年%m月%d日')
+    except:
+        try:
+            # YYYY-MM-DD形式
+            dt = datetime.datetime.strptime(date_str[:10], '%Y-%m-%d')
+            return dt.strftime('%Y年%m月%d日')
+        except:
+            return date_str[:10] if len(date_str) >= 10 else date_str
+
+
+def summarize_with_ai(title: str, body: str, category: str) -> str:
+    """AIで記事の要約を生成する"""
+    try:
+        prompt = f"""以下の{category}記事を日本語で2〜3文に要約してください。
+タイトル: {title}
+本文: {body[:500] if body else '（本文なし）'}
+
+要約のみを返してください（箇条書き不要）。"""
+        response = client.chat.completions.create(
+            model="gpt-4.1-mini",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.3,
+            max_tokens=200
+        )
+        return response.choices[0].message.content.strip()
+    except:
+        return body[:150] if body else title
+
+
+def get_ai_news(count: int = 5) -> list:
+    """AI関連の最新ニュースをリアルタイムで取得する"""
+    print("  AI情報を検索中...")
+    queries = [
+        "AI 人工知能 最新 ChatGPT Claude Gemini 2026",
+        "生成AI LLM 新機能 リリース 2026",
+        "OpenAI Anthropic Google AI 発表 2026"
+    ]
+    
+    all_results = []
+    for q in queries:
+        results = ddg_news_search(q, max_results=5)
+        all_results.extend(results)
+        time.sleep(0.5)
+    
+    # 重複除去（URLベース）
+    seen_urls = set()
+    unique_results = []
+    for r in all_results:
+        url = r.get('url', '')
+        if url and url not in seen_urls:
+            seen_urls.add(url)
+            unique_results.append(r)
+    
+    # 最新順にソート
+    unique_results.sort(key=lambda x: x.get('date', ''), reverse=True)
+    
+    items = []
+    for r in unique_results[:count]:
+        title = r.get('title', '')
+        body = r.get('body', '')
+        url = r.get('url', '')
+        source = r.get('source', '')
+        date_raw = r.get('date', '')
+        
+        summary = summarize_with_ai(title, body, 'AI')
+        
+        items.append({
+            'title': title,
+            'summary': summary,
+            'source': source,
+            'url': url,
+            'date': format_date(date_raw)
+        })
+    
+    return items
+
+
+def get_sns_trends(count: int = 5) -> list:
+    """SNSトレンドをリアルタイムで取得する"""
+    print("  SNSトレンドを検索中...")
+    queries = [
+        "SNS Twitter X トレンド バズ 流行 2026年3月",
+        "TikTok Instagram 話題 バズ 2026",
+        "X Twitter 炎上 話題 トレンド 最新"
+    ]
+    
+    all_results = []
+    for q in queries:
+        results = ddg_news_search(q, max_results=4)
+        all_results.extend(results)
+        time.sleep(0.5)
+    
+    # 重複除去
+    seen_urls = set()
+    unique_results = []
+    for r in all_results:
+        url = r.get('url', '')
+        if url and url not in seen_urls:
+            seen_urls.add(url)
+            unique_results.append(r)
+    
+    unique_results.sort(key=lambda x: x.get('date', ''), reverse=True)
+    
+    items = []
+    for r in unique_results[:count]:
+        title = r.get('title', '')
+        body = r.get('body', '')
+        url = r.get('url', '')
+        source = r.get('source', '')
+        date_raw = r.get('date', '')
+        
+        summary = summarize_with_ai(title, body, 'SNSトレンド')
+        
+        items.append({
+            'title': title,
+            'summary': summary,
+            'source': source,
+            'url': url,
+            'date': format_date(date_raw)
+        })
+    
+    return items
+
+
+def get_world_news(count: int = 5) -> list:
+    """世界の大きなニュースをリアルタイムで取得する"""
+    print("  世界ニュースを検索中...")
+    queries = [
+        "世界 国際ニュース 重要 政治 経済 2026年3月",
+        "アメリカ 中国 ロシア ウクライナ ニュース 最新",
+        "国連 G7 G20 国際 重要ニュース 2026"
+    ]
+    
+    all_results = []
+    for q in queries:
+        results = ddg_news_search(q, max_results=4)
+        all_results.extend(results)
+        time.sleep(0.5)
+    
+    # 重複除去
+    seen_urls = set()
+    unique_results = []
+    for r in all_results:
+        url = r.get('url', '')
+        if url and url not in seen_urls:
+            seen_urls.add(url)
+            unique_results.append(r)
+    
+    unique_results.sort(key=lambda x: x.get('date', ''), reverse=True)
+    
+    items = []
+    for r in unique_results[:count]:
+        title = r.get('title', '')
+        body = r.get('body', '')
+        url = r.get('url', '')
+        source = r.get('source', '')
+        date_raw = r.get('date', '')
+        
+        summary = summarize_with_ai(title, body, '世界ニュース')
+        
+        items.append({
+            'title': title,
+            'summary': summary,
+            'source': source,
+            'url': url,
+            'date': format_date(date_raw)
+        })
+    
+    return items
+
+
+def get_buzz_posts_analysis() -> dict:
+    """X/Threadsのバズ投稿分析（note副業向け）- リアルタイム検索ベース"""
+    print("  バズ投稿を分析中...")
+    
+    # リアルタイムでバズ投稿を検索
+    x_buzz_raw = ddg_news_search("X Twitter バズ 投稿 話題 フォロワー増加 2026", max_results=5)
+    threads_buzz_raw = ddg_news_search("Threads バズ 投稿 話題 2026", max_results=5)
+    note_raw = ddg_news_search("note 副業 バズ 記事 収益 2026", max_results=5)
+    
+    time.sleep(0.5)
+    
+    # 収集した情報をAIで分析
+    x_titles = '\n'.join([r.get('title', '') + ' - ' + r.get('body', '')[:100] for r in x_buzz_raw[:5]])
+    threads_titles = '\n'.join([r.get('title', '') + ' - ' + r.get('body', '')[:100] for r in threads_buzz_raw[:5]])
+    note_titles = '\n'.join([r.get('title', '') + ' - ' + r.get('body', '')[:100] for r in note_raw[:5]])
+    
+    today = datetime.datetime.now().strftime('%Y年%m月%d日')
+    
+    prompt = f"""今日は{today}です。
+以下のリアルタイムの検索結果を基に、note副業を行いたいユーザーのためにSNSバズ投稿を分析してください。
+
+【X（Twitter）の最新バズ情報】
+{x_titles if x_titles else '（情報なし）'}
+
+【Threadsの最新バズ情報】
+{threads_titles if threads_titles else '（情報なし）'}
+
+【noteの最新トレンド】
+{note_titles if note_titles else '（情報なし）'}
+
+以下の形式でJSONとして返してください（コードブロックなし）：
+{{
+  "x_buzz": [
+    {{
+      "theme": "バズテーマ・トピック",
+      "pattern": "投稿の構成パターン（例：問題提起→解決策→行動促進）",
+      "example_hook": "フック文の例（実際に使えるもの）",
+      "why_buzz": "なぜバズったか（分析）",
+      "note_application": "noteへの応用方法"
+    }}
+  ],
+  "threads_buzz": [
+    {{
+      "theme": "バズテーマ・トピック",
+      "pattern": "投稿の構成パターン",
+      "example_hook": "フック文の例（実際に使えるもの）",
+      "why_buzz": "なぜバズったか（分析）",
+      "note_application": "noteへの応用方法"
+    }}
+  ],
+  "note_tips": [
+    "今日のnote執筆のコツ・アドバイス（具体的に）"
+  ]
+}}
+
+X/Threadsで実際にバズっているジャンル（AI、副業、ライフハック、健康、お金、自己啓発など）を分析し、
+note副業に活かせる具体的なアドバイスを提供してください。3件ずつ返してください。
+JSONのみを返してください。"""
+
+    try:
+        response = client.chat.completions.create(
+            model="gemini-2.5-flash",
+            messages=[
+                {"role": "system", "content": "あなたはSNSマーケティングとコンテンツ分析の専門家です。JSONのみを返してください。"},
+                {"role": "user", "content": prompt}
+            ],
+            temperature=0.4,
+            max_tokens=2500
+        )
+        
+        content = response.choices[0].message.content.strip()
+        if '```json' in content:
+            content = content.split('```json')[1].split('```')[0].strip()
+        elif '```' in content:
+            content = content.split('```')[1].split('```')[0].strip()
+        
+        return json.loads(content)
+    except Exception as e:
+        print(f"バズ分析エラー: {e}")
+        return {"x_buzz": [], "threads_buzz": [], "note_tips": []}
+
+
+def get_youtube_latest_videos(channel_url: str, channel_name: str, max_results: int = 3) -> list:
     """yt-dlpを使って最新動画を取得（ショート動画除外）"""
     try:
         result = subprocess.run(
-            ['yt-dlp', '--flat-playlist', '--dump-json', '--playlist-items', f'1-{max_results * 3}', channel_url],
+            ['yt-dlp', '--flat-playlist', '--dump-json',
+             '--playlist-items', f'1-{max_results * 3}', channel_url],
             capture_output=True, text=True, timeout=60
         )
         
@@ -90,165 +382,6 @@ def get_youtube_latest_videos_ytdlp(channel_url: str, channel_name: str, max_res
         return []
 
 
-def get_youtube_latest_videos_rss(channel_id: str, channel_name: str, handle: str, max_results: int = 3) -> list:
-    """YouTube RSS feedから最新動画を取得（フォールバック用）"""
-    rss_url = f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}"
-    try:
-        headers = {
-            'User-Agent': 'Mozilla/5.0 (compatible; Feedfetcher-Google; +http://www.google.com/feedfetcher.html)'
-        }
-        response = requests.get(rss_url, headers=headers, timeout=15)
-        if response.status_code != 200:
-            return []
-        
-        feed = feedparser.parse(response.content)
-        videos = []
-        
-        for entry in feed.entries[:max_results * 2]:
-            title = entry.get('title', '')
-            link = entry.get('link', '')
-            published = entry.get('published', '')
-            
-            if '#shorts' in title.lower() or '#short' in title.lower():
-                continue
-            
-            try:
-                pub_date = datetime.datetime.strptime(published, '%Y-%m-%dT%H:%M:%S%z')
-                pub_str = pub_date.strftime('%Y年%m月%d日')
-            except:
-                pub_str = published[:10] if published else '最近'
-            
-            videos.append({
-                'title': title,
-                'url': link,
-                'published': pub_str,
-                'duration': '不明',
-                'channel': channel_name,
-                'view_count': 0
-            })
-            
-            if len(videos) >= max_results:
-                break
-        
-        return videos
-    except Exception as e:
-        print(f"RSS取得エラー ({channel_name}): {e}")
-        return []
-
-
-def search_with_ai(query: str, category: str, count: int = 5) -> list:
-    """OpenAI APIを使って情報を検索・収集する"""
-    today = datetime.datetime.now().strftime('%Y年%m月%d日')
-    
-    prompt = f"""今日は{today}です。
-以下のカテゴリについて、最新の情報を{count}件提供してください。
-
-カテゴリ: {category}
-検索クエリ: {query}
-
-各情報について以下の形式でJSONとして返してください：
-{{
-  "items": [
-    {{
-      "title": "タイトル（日本語）",
-      "summary": "概要（2-3文、日本語）",
-      "source": "情報源・メディア名",
-      "url": "関連URL（あれば、なければ空文字）",
-      "date": "日付（わかれば、例: 2026年3月28日）"
-    }}
-  ]
-}}
-
-重要：
-- 必ず最新・最近の情報を提供してください（2025年〜2026年の情報を優先）
-- 日本語で回答してください
-- URLは実際に存在するものを記載してください（不明な場合は空文字）
-- JSONのみを返してください（コードブロックなし）"""
-
-    try:
-        response = client.chat.completions.create(
-            model="gemini-2.5-flash",
-            messages=[
-                {"role": "system", "content": "あなたは最新情報を収集・整理するアシスタントです。正確で最新の情報を提供してください。JSONのみを返してください。"},
-                {"role": "user", "content": prompt}
-            ],
-            temperature=0.3,
-            max_tokens=2000
-        )
-        
-        content = response.choices[0].message.content.strip()
-        # JSONブロックを抽出
-        if '```json' in content:
-            content = content.split('```json')[1].split('```')[0].strip()
-        elif '```' in content:
-            content = content.split('```')[1].split('```')[0].strip()
-        
-        data = json.loads(content)
-        return data.get('items', [])
-    except Exception as e:
-        print(f"AI検索エラー ({category}): {e}")
-        return []
-
-
-def get_buzz_posts_analysis() -> dict:
-    """X/Threadsのバズ投稿分析（note副業向け）"""
-    today = datetime.datetime.now().strftime('%Y年%m月%d日')
-    
-    prompt = f"""今日は{today}です。
-note副業を行いたいユーザーのために、XとThreadsで最近バズっている投稿のパターンを分析してください。
-
-以下の形式でJSONとして返してください（コードブロックなし）：
-{{
-  "x_buzz": [
-    {{
-      "theme": "バズテーマ・トピック",
-      "pattern": "投稿の構成パターン（例：問題提起→解決策→行動促進）",
-      "example_hook": "フック文の例（実際に使えるもの）",
-      "why_buzz": "なぜバズったか（分析）",
-      "note_application": "noteへの応用方法"
-    }}
-  ],
-  "threads_buzz": [
-    {{
-      "theme": "バズテーマ・トピック",
-      "pattern": "投稿の構成パターン",
-      "example_hook": "フック文の例（実際に使えるもの）",
-      "why_buzz": "なぜバズったか（分析）",
-      "note_application": "noteへの応用方法"
-    }}
-  ],
-  "note_tips": [
-    "今日のnote執筆のコツ・アドバイス（具体的に）"
-  ]
-}}
-
-X/Threadsで実際にバズっているジャンル（AI、副業、ライフハック、健康、お金、自己啓発など）を分析し、
-note副業に活かせる具体的なアドバイスを提供してください。
-JSONのみを返してください。"""
-
-    try:
-        response = client.chat.completions.create(
-            model="gemini-2.5-flash",
-            messages=[
-                {"role": "system", "content": "あなたはSNSマーケティングとコンテンツ分析の専門家です。JSONのみを返してください。"},
-                {"role": "user", "content": prompt}
-            ],
-            temperature=0.4,
-            max_tokens=2500
-        )
-        
-        content = response.choices[0].message.content.strip()
-        if '```json' in content:
-            content = content.split('```json')[1].split('```')[0].strip()
-        elif '```' in content:
-            content = content.split('```')[1].split('```')[0].strip()
-        
-        return json.loads(content)
-    except Exception as e:
-        print(f"バズ投稿分析エラー: {e}")
-        return {"x_buzz": [], "threads_buzz": [], "note_tips": []}
-
-
 def collect_all_info() -> dict:
     """全情報を収集してまとめる"""
     print("情報収集を開始します...")
@@ -258,7 +391,6 @@ def collect_all_info() -> dict:
     result = {
         "date": today_str,
         "date_iso": today.strftime('%Y-%m-%d'),
-        "twice_news": [],
         "ai_news": [],
         "sns_trends": [],
         "world_news": [],
@@ -266,77 +398,56 @@ def collect_all_info() -> dict:
         "youtube_updates": []
     }
     
-    # 1. TWICE最新情報
-    print("TWICE情報を収集中...")
-    result["twice_news"] = search_with_ai(
-        "TWICE K-POP 最新情報 活動 リリース 2025 2026",
-        "TWICE（K-POPグループ）の最新情報・活動情報・リリース情報・ツアー情報",
-        5
-    )
+    # 1. AI関連最新情報（リアルタイム）
+    print("\n[1/4] AI情報を収集中...")
+    result["ai_news"] = get_ai_news(5)
     time.sleep(1)
     
-    # 2. AI関連最新情報
-    print("AI情報を収集中...")
-    result["ai_news"] = search_with_ai(
-        "AI 人工知能 最新ニュース ChatGPT Claude Gemini 生成AI 2026",
-        "AI・生成AI・LLMの最新ニュース・リリース情報・重要な発表",
-        5
-    )
+    # 2. SNSトレンド（リアルタイム）
+    print("\n[2/4] SNSトレンドを収集中...")
+    result["sns_trends"] = get_sns_trends(5)
     time.sleep(1)
     
-    # 3. SNSトレンド
-    print("SNSトレンドを収集中...")
-    result["sns_trends"] = search_with_ai(
-        "SNS Twitter X Instagram TikTok トレンド バズ 流行 2026",
-        "SNS（X/Twitter、Instagram、TikTok等）で現在流行・バズっているトレンド・話題",
-        5
-    )
+    # 3. 世界の大きなニュース（リアルタイム）
+    print("\n[3/4] 世界ニュースを収集中...")
+    result["world_news"] = get_world_news(5)
     time.sleep(1)
     
-    # 4. 世界の大きなニュース
-    print("世界ニュースを収集中...")
-    result["world_news"] = search_with_ai(
-        "世界 国際ニュース 重要 政治 経済 社会 2026",
-        "世界の重要な最新ニュース（政治・経済・社会・科学・環境）",
-        5
-    )
-    time.sleep(1)
-    
-    # 5. バズ投稿分析
-    print("バズ投稿を分析中...")
+    # 4. バズ投稿分析（リアルタイム検索 + AI分析）
+    print("\n[4/4] バズ投稿を分析中...")
     result["buzz_analysis"] = get_buzz_posts_analysis()
     time.sleep(1)
     
-    # 6. YouTube更新情報（yt-dlp使用）
-    print("YouTube更新情報を収集中...")
+    # 5. YouTube更新情報（yt-dlp使用）
+    print("\n[5/5] YouTube更新情報を収集中...")
     for channel in YOUTUBE_CHANNELS:
         print(f"  - {channel['name']} を取得中...")
-        videos = get_youtube_latest_videos_ytdlp(
+        videos = get_youtube_latest_videos(
             channel["url"],
             channel["name"],
             max_results=3
         )
-        if videos:
-            result["youtube_updates"].append({
-                "channel_name": channel["name"],
-                "handle": channel["handle"],
-                "channel_url": f"https://www.youtube.com/{channel['handle']}",
-                "videos": videos
-            })
-        else:
-            print(f"    -> 取得失敗、空リストを設定")
-            result["youtube_updates"].append({
-                "channel_name": channel["name"],
-                "handle": channel["handle"],
-                "channel_url": f"https://www.youtube.com/{channel['handle']}",
-                "videos": []
-            })
+        result["youtube_updates"].append({
+            "channel_name": channel["name"],
+            "handle": channel["handle"],
+            "channel_url": f"https://www.youtube.com/{channel['handle']}",
+            "videos": videos
+        })
+        time.sleep(2)
     
-    print("情報収集完了！")
+    print("\n情報収集完了！")
     return result
 
 
 if __name__ == "__main__":
+    # dateutil をインストール
+    try:
+        from dateutil import parser as dateparser
+    except ImportError:
+        import subprocess
+        subprocess.run(['sudo', 'pip3', 'install', 'python-dateutil', '-q'])
+        from dateutil import parser as dateparser
+    
     data = collect_all_info()
     
     # 結果をJSONファイルに保存
@@ -345,11 +456,8 @@ if __name__ == "__main__":
         json.dump(data, f, ensure_ascii=False, indent=2)
     
     print(f"\nデータを保存しました: {output_path}")
-    
-    # サマリー表示
     print(f"\n=== 収集データ概要 ===")
     print(f"日付: {data['date']}")
-    print(f"TWICE情報: {len(data['twice_news'])}件")
     print(f"AI情報: {len(data['ai_news'])}件")
     print(f"SNSトレンド: {len(data['sns_trends'])}件")
     print(f"世界ニュース: {len(data['world_news'])}件")
