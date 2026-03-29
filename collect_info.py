@@ -29,9 +29,9 @@ from openai import OpenAI
 YOUTUBE_CHANNELS = [
     {"name": "にゃんたのAIチャンネル", "handle": "@aivtuber2866",
      "url": "https://www.youtube.com/@aivtuber2866/videos"},
-    {"name": "Shin Coding Tutorial", "handle": "@programming_tutorial_youtube",
+    {"name": "Shinのプログラミング講座", "handle": "@programming_tutorial_youtube",
      "url": "https://www.youtube.com/@programming_tutorial_youtube/videos"},
-    {"name": "#usutaku_channel", "handle": "@usutaku",
+    {"name": "うすたくのAI活用チャンネル", "handle": "@usutaku",
      "url": "https://www.youtube.com/@usutaku/videos"},
 ]
 
