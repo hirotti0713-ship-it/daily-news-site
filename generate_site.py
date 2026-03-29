@@ -14,6 +14,7 @@ def generate_html(data: dict) -> str:
     """JSONデータからHTMLを生成する"""
     
     date_str = data.get('date', '今日')
+    twice_news = data.get('twice_news', [])
     ai_news = data.get('ai_news', [])
     sns_trends = data.get('sns_trends', [])
     world_news = data.get('world_news', [])
@@ -167,6 +168,7 @@ def generate_html(data: dict) -> str:
         :root {{
             --primary: #667eea;
             --secondary: #764ba2;
+            --twice-color: #FF6B9D;
             --ai-color: #4ecdc4;
             --sns-color: #45b7d1;
             --world-color: #96ceb4;
@@ -317,6 +319,7 @@ def generate_html(data: dict) -> str:
         }}
         
         /* セクション別カラー */
+        .section-twice .section-header {{ background: linear-gradient(135deg, rgba(255,107,157,0.15), rgba(255,107,157,0.05)); border-left: 4px solid #FF6B9D; }}
         .section-ai .section-header {{ background: linear-gradient(135deg, rgba(78,205,196,0.15), rgba(78,205,196,0.05)); border-left: 4px solid var(--ai-color); }}
         .section-sns .section-header {{ background: linear-gradient(135deg, rgba(69,183,209,0.15), rgba(69,183,209,0.05)); border-left: 4px solid var(--sns-color); }}
         .section-world .section-header {{ background: linear-gradient(135deg, rgba(150,206,180,0.15), rgba(150,206,180,0.05)); border-left: 4px solid var(--world-color); }}
@@ -607,6 +610,7 @@ def generate_html(data: dict) -> str:
 </div>
 
 <nav class="nav">
+    <a href="#twice">🎵 TWICE</a>
     <a href="#ai">🤖 AI</a>
     <a href="#sns">📱 SNSトレンド</a>
     <a href="#world">🌍 世界ニュース</a>
@@ -615,6 +619,18 @@ def generate_html(data: dict) -> str:
 </nav>
 
 <div class="container">
+
+    <!-- TWICE セクション -->
+    <div class="section section-twice" id="twice">
+        <div class="section-header">
+            <span class="section-icon">🎵</span>
+            <span class="section-title">TWICE 最新情報</span>
+            <span class="section-count">{len(twice_news)}件</span>
+        </div>
+        <div class="section-body">
+            {render_news_items(twice_news, '#FF6B9D')}
+        </div>
+    </div>
 
     <!-- AI セクション -->
     <div class="section section-ai" id="ai">

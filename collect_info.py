@@ -19,7 +19,10 @@ import feedparser
 
 warnings.filterwarnings('ignore')
 
-from duckduckgo_search import DDGS
+try:
+    from ddgs import DDGS
+except ImportError:
+    from duckduckgo_search import DDGS
 from openai import OpenAI
 
 # ===== 設定 =====
@@ -96,6 +99,53 @@ def summarize_with_ai(title: str, body: str, category: str) -> str:
         return body[:150] if body else title
 
 
+def get_twice_news(count: int = 5) -> list:
+    """TWICEの最新情報をリアルタイムで取得する"""
+    print("  TWICE情報を検索中...")
+    queries = [
+        "TWICE 最新情報 ニュース 2026",
+        "TWICE 新曲 ライブ ツアー カムバック 2026",
+        "TWICE メンバー 活動 インスタ 2026"
+    ]
+    
+    all_results = []
+    for q in queries:
+        results = ddg_news_search(q, max_results=5)
+        all_results.extend(results)
+        time.sleep(3)
+    
+    # 重複除去（URLベース）
+    seen_urls = set()
+    unique_results = []
+    for r in all_results:
+        url = r.get('url', '')
+        if url and url not in seen_urls:
+            seen_urls.add(url)
+            unique_results.append(r)
+    
+    unique_results.sort(key=lambda x: x.get('date', ''), reverse=True)
+    
+    items = []
+    for r in unique_results[:count]:
+        title = r.get('title', '')
+        body = r.get('body', '')
+        url = r.get('url', '')
+        source = r.get('source', '')
+        date_raw = r.get('date', '')
+        
+        summary = summarize_with_ai(title, body, 'TWICE')
+        
+        items.append({
+            'title': title,
+            'summary': summary,
+            'source': source,
+            'url': url,
+            'date': format_date(date_raw)
+        })
+    
+    return items
+
+
 def get_ai_news(count: int = 5) -> list:
     """AI関連の最新ニュースをリアルタイムで取得する"""
     print("  AI情報を検索中...")
@@ -109,7 +159,7 @@ def get_ai_news(count: int = 5) -> list:
     for q in queries:
         results = ddg_news_search(q, max_results=5)
         all_results.extend(results)
-        time.sleep(0.5)
+        time.sleep(3)
     
     # 重複除去（URLベース）
     seen_urls = set()
@@ -157,7 +207,7 @@ def get_sns_trends(count: int = 5) -> list:
     for q in queries:
         results = ddg_news_search(q, max_results=4)
         all_results.extend(results)
-        time.sleep(0.5)
+        time.sleep(3)
     
     # 重複除去
     seen_urls = set()
@@ -204,7 +254,7 @@ def get_world_news(count: int = 5) -> list:
     for q in queries:
         results = ddg_news_search(q, max_results=4)
         all_results.extend(results)
-        time.sleep(0.5)
+        time.sleep(3)
     
     # 重複除去
     seen_urls = set()
@@ -391,6 +441,7 @@ def collect_all_info() -> dict:
     result = {
         "date": today_str,
         "date_iso": today.strftime('%Y-%m-%d'),
+        "twice_news": [],
         "ai_news": [],
         "sns_trends": [],
         "world_news": [],
@@ -398,28 +449,33 @@ def collect_all_info() -> dict:
         "youtube_updates": []
     }
     
+    # 0. TWICE最新情報（リアルタイム）
+    print("\n[1/5] TWICE情報を収集中...")
+    result["twice_news"] = get_twice_news(5)
+    time.sleep(5)
+    
     # 1. AI関連最新情報（リアルタイム）
-    print("\n[1/4] AI情報を収集中...")
+    print("\n[2/5] AI情報を収集中...")
     result["ai_news"] = get_ai_news(5)
-    time.sleep(1)
+    time.sleep(5)
     
     # 2. SNSトレンド（リアルタイム）
-    print("\n[2/4] SNSトレンドを収集中...")
+    print("\n[3/5] SNSトレンドを収集中...")
     result["sns_trends"] = get_sns_trends(5)
-    time.sleep(1)
+    time.sleep(5)
     
     # 3. 世界の大きなニュース（リアルタイム）
-    print("\n[3/4] 世界ニュースを収集中...")
+    print("\n[4/5] 世界ニュースを収集中...")
     result["world_news"] = get_world_news(5)
-    time.sleep(1)
+    time.sleep(5)
     
     # 4. バズ投稿分析（リアルタイム検索 + AI分析）
-    print("\n[4/4] バズ投稿を分析中...")
+    print("\n[5/5] バズ投稿を分析中...")
     result["buzz_analysis"] = get_buzz_posts_analysis()
-    time.sleep(1)
+    time.sleep(5)
     
     # 5. YouTube更新情報（yt-dlp使用）
-    print("\n[5/5] YouTube更新情報を収集中...")
+    print("\n[6/6] YouTube更新情報を収集中...")
     for channel in YOUTUBE_CHANNELS:
         print(f"  - {channel['name']} を取得中...")
         videos = get_youtube_latest_videos(
@@ -433,7 +489,7 @@ def collect_all_info() -> dict:
             "channel_url": f"https://www.youtube.com/{channel['handle']}",
             "videos": videos
         })
-        time.sleep(2)
+        time.sleep(5)
     
     print("\n情報収集完了！")
     return result

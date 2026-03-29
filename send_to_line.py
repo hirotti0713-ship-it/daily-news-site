@@ -173,7 +173,7 @@ def send_line_flex_message(site_url: str, data: dict) -> bool:
                 "contents": [
                     {
                         "type": "text",
-                        "text": "毎朝7時に自動配信 🌅",
+                        "text": "毎朝5時に自動配信 🌅",
                         "size": "xs",
                         "color": "#AAAAAA",
                         "align": "center"
